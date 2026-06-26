@@ -1,11 +1,19 @@
 import { NextResponse } from 'next/server';
 import jwt from 'jsonwebtoken';
 
+// Any path here requires a valid login.
+const PROTECTED_PATHS = ['/dashboard', '/events', '/attendance', '/classes', '/students'];
+
+// Any path here additionally requires role === 'admin'.
+const ADMIN_ONLY_PATHS = ['/events'];
+
 export function proxy(request: any) {
   const token = request.cookies.get('token')?.value;
   const path = request.nextUrl.pathname;
 
-  if (path.startsWith('/dashboard') || path.startsWith('/events')) {
+  const isProtected = PROTECTED_PATHS.some((p) => path.startsWith(p));
+
+  if (isProtected) {
     if (!token) {
       return NextResponse.redirect(new URL('/', request.url));
     }
@@ -16,7 +24,8 @@ export function proxy(request: any) {
         process.env.JWT_SECRET as string
       );
 
-      if (path.startsWith('/events') && user.role !== 'admin') {
+      const isAdminOnly = ADMIN_ONLY_PATHS.some((p) => path.startsWith(p));
+      if (isAdminOnly && user.role !== 'admin') {
         return NextResponse.redirect(new URL('/dashboard', request.url));
       }
 

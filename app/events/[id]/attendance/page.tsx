@@ -1,134 +1,359 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState, useCallback } from 'react';
 import { useParams } from 'next/navigation';
+import Link from 'next/link';
 import Navbar from '@/components/Navbar';
+import { useToast } from '@/components/ToastProvider';
+
+type EventStudent = {
+  student_id: number;
+  full_name: string;
+  nickname: string | null;
+  group_id: number;
+  group_name: string;
+  status: 'NOT_YET' | 'IN' | 'OUT';
+  time_in: string | null;
+  time_out: string | null;
+};
+
+function formatTime(value: string | null) {
+  if (!value) return '\u2014';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '\u2014';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function displayName(s: EventStudent) {
+  return s.nickname && s.nickname.trim() ? s.nickname : s.full_name;
+}
+
+function getStudentStatus(s: EventStudent) {
+  return s.time_in ? 'IN' : 'NOT_YET';
+}
 
 export default function EventAttendancePage() {
-  const { id } = useParams();
-  const [students, setStudents] = useState<any[]>([]);
+  const { id } = useParams<{ id: string }>();
+  const { showToast } = useToast();
+
+  const [eventName, setEventName] = useState<string>('');
+  const [students, setStudents] = useState<EventStudent[]>([]);
+  const [hasGroups, setHasGroups] = useState<boolean | null>(null);
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [groupFilter, setGroupFilter] = useState('ALL');
+  const [pendingId, setPendingId] = useState<number | null>(null);
+  const [bulkPending, setBulkPending] = useState(false);
 
-  const filteredStudents = students.filter((s) => {
-    const keyword = search.toLowerCase();
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [eventRes, attendanceRes] = await Promise.all([
+        fetch(`/api/events/${id}`),
+        fetch(`/api/events/${id}/attendance`),
+      ]);
 
-    return (
-      s.nickname?.toLowerCase().includes(keyword) ||
-      s.full_name?.toLowerCase().includes(keyword)
-    );
-  });
+      const eventData = await eventRes.json();
+      if (eventData.success) setEventName(eventData.event.event_name);
 
-  const fetchData = async () => {
-    const res = await fetch(`/api/events/${id}/attendance`);
-    const data = await res.json();
-    setStudents(data);
-  };
+      const attendanceData = await attendanceRes.json();
+      if (attendanceData.success) {
+        setHasGroups(attendanceData.hasGroups);
+        setStudents(attendanceData.students);
+      } else {
+        showToast(attendanceData.message || 'Failed to load attendance.', 'error');
+      }
+    } catch {
+      showToast('Failed to load attendance.', 'error');
+    } finally {
+      setLoading(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
 
   useEffect(() => {
-    fetchData();
-  }, []);
+    loadData();
+  }, [loadData]);
 
-  const handleAction = async (studentId: number, action: string) => {
-    await fetch(`/api/events/${id}/attendance`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        student_id: studentId,
-        action,
-      }),
-    });
+  const handleAction = async (student: EventStudent, action: 'IN' | 'OUT' | 'CANCEL') => {
+    setPendingId(student.student_id);
+    try {
+      const res = await fetch(`/api/events/${id}/attendance`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ student_id: student.student_id, action }),
+      });
+      const data = await res.json();
 
-    fetchData(); // refresh table
+      if (!data.success) {
+        showToast(data.message || 'Action failed.', 'error');
+        return;
+      }
+
+      const name = displayName(student);
+      if (action === 'IN') showToast(`${name} checked in`, 'success');
+      else if (action === 'OUT') showToast(`${name} checked out`, 'success');
+      else showToast(`${name} reset`, 'info');
+
+      await loadData();
+    } catch {
+      showToast('Action failed.', 'error');
+    } finally {
+      setPendingId(null);
+    }
   };
+
+  const handleBulkCheckOut = async () => {
+    setBulkPending(true);
+    try {
+      const inStudents = students.filter((s) => getStudentStatus(s) === 'IN');
+      const requests = inStudents.map((student) =>
+        fetch(`/api/events/${id}/attendance`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ student_id: student.student_id, action: 'OUT' }),
+        })
+      );
+      const responses = await Promise.all(requests);
+      const json = await Promise.all(responses.map((res) => res.json()));
+      const failed = json.find((item) => !item.success);
+
+      if (failed) {
+        showToast(failed.message || 'Bulk check out partially failed.', 'error');
+      } else {
+        showToast('Checked out all present students.', 'success');
+      }
+
+      await loadData();
+    } catch {
+      showToast('Bulk check out failed.', 'error');
+    } finally {
+      setBulkPending(false);
+    }
+  };
+
+  const groupNames = useMemo(() => {
+    const set = new Set(students.map((s) => s.group_name));
+    return Array.from(set).sort();
+  }, [students]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return students.filter((s) => {
+      if (groupFilter !== 'ALL' && s.group_name !== groupFilter) return false;
+      if (!q) return true;
+      return (
+        s.full_name?.toLowerCase().includes(q) ||
+        s.nickname?.toLowerCase().includes(q) ||
+        s.group_name?.toLowerCase().includes(q)
+      );
+    });
+  }, [students, search, groupFilter]);
+
+  const stats = useMemo(() => {
+    const inCount = students.filter((s) => getStudentStatus(s) === 'IN').length;
+    const outCount = students.filter((s) => getStudentStatus(s) === 'OUT').length;
+    const pending = students.filter((s) => getStudentStatus(s) === 'NOT_YET').length;
+    return { total: students.length, inCount, outCount, pending };
+  }, [students]);
 
   return (
     <>
       <Navbar />
+      <div className="page-shell">
+        <div className="container py-4">
+          <div className="page-header">
+            <Link href="/events" className="small text-muted d-inline-block mb-2">
+              &larr; Back to Events
+            </Link>
+            <h2>{eventName || 'Event'} Attendance</h2>
+            <p>
+              {new Date().toLocaleDateString(undefined, {
+                weekday: 'long',
+                year: 'numeric',
+                month: 'long',
+                day: 'numeric',
+              })}
+            </p>
+          </div>
 
-      <div className="container mt-4">
-        <h2>Event Attendance</h2>.
+          {!loading && hasGroups === false && (
+            <div className="card-modern empty-state py-5">
+              <p className="mb-3">
+                This event doesn&rsquo;t have any groups yet, so there&rsquo;s nothing to take attendance for.
+              </p>
+              <Link href="/events" className="btn btn-primary btn-sm">
+                Go create a group
+              </Link>
+            </div>
+          )}
 
-        <input
-        type="text"
-        className="form-control mb-3"
-        placeholder="Search by nickname or full name..."
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        />
+          {(loading || hasGroups) && (
+            <>
+              <div className="row g-3 mb-4">
+                <div className="col-6 col-lg-3">
+                  <div className="stat-card">
+                    <div className="stat-value">{stats.total}</div>
+                    <div className="stat-label">Total</div>
+                  </div>
+                </div>
+                <div className="col-6 col-lg-3">
+                  <div className="stat-card">
+                    <div className="stat-value" style={{ color: 'var(--success)' }}>{stats.inCount}</div>
+                    <div className="stat-label">Checked In</div>
+                  </div>
+                </div>
+                <div className="col-6 col-lg-3">
+                  <div className="stat-card">
+                    <div className="stat-value" style={{ color: 'var(--accent-dark)' }}>{stats.outCount}</div>
+                    <div className="stat-label">Checked Out</div>
+                  </div>
+                </div>
+                <div className="col-6 col-lg-3">
+                  <div className="stat-card">
+                    <div className="stat-value text-muted">{stats.pending}</div>
+                    <div className="stat-label">Not Yet</div>
+                  </div>
+                </div>
+              </div>
 
-        <table
-            className="table table-bordered mt-3 align-middle"
-            style={{ tableLayout: 'fixed', width: '100%' }}
-        >
-            <thead>
-                <tr>
-                    <th style={{ width: '50px' }}>No</th>
-                    <th>Nickname</th>
-                    <th>Full Name</th>
-                    <th style={{ width: '120px' }}>Status</th>
-                    <th style={{ width: '160px' }}>Actions</th>
-                </tr>
-            </thead>
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+                <div className="search-box" style={{ minWidth: 260 }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <circle cx="11" cy="11" r="7" />
+                    <path d="M21 21l-3.5-3.5" strokeLinecap="round" />
+                  </svg>
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="Search name or group…"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                </div>
 
-            <tbody>
-                {filteredStudents.length === 0 && (
-                <tr>
-                    <td colSpan={5} className="text-center">
-                    No students found
-                    </td>
-                </tr>
-                )}
+                <div className="d-flex align-items-center gap-2">
+                  <button
+                    className="btn btn-sm btn-outline-secondary"
+                    style={{ whiteSpace: 'nowrap' }}
+                    onClick={handleBulkCheckOut}
+                    disabled={bulkPending || stats.inCount === 0}
+                    title="Check out all students who are currently checked in"
+                  >
+                    {bulkPending ? 'Checking out…' : `Bulk Check Out (${stats.inCount})`}
+                  </button>
 
-                {filteredStudents.map((s, index) => (
-                <tr
-                    key={s.student_id}
-                    className={s.status === 'Present' ? 'table-success' : ''}
-                >
-                    <td>{index + 1}</td>
-                    <td>{s.nickname}</td>
-                    <td>{s.full_name}</td>
+                  {groupNames.length > 1 && (
+                    <select
+                      className="form-select"
+                      style={{ maxWidth: 220 }}
+                      value={groupFilter}
+                      onChange={(e) => setGroupFilter(e.target.value)}
+                    >
+                      <option value="ALL">All groups</option>
+                      {groupNames.map((g) => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              </div>
 
-                    {/* STATUS */}
-                    <td style={{ whiteSpace: 'nowrap' }}>
-                        <span
-                            className={
-                            s.status === 'Present'
-                                ? 'badge bg-success text-uppercase'
-                                : 'badge bg-secondary text-uppercase'
-                            }
-                            style={{
-                            fontSize: '0.875rem',
-                            fontWeight: 600,
-                            padding: '0.4em 0.6em'
-                            }}
-                        >
-                            {s.status}
-                        </span>
-                    </td>
+              <div className="table-modern">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Full Name</th>
+                      <th>Nickname</th>
+                      <th>Status</th>
+                      <th className="text-end">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {loading &&
+                      Array.from({ length: 6 }).map((_, i) => (
+                        <tr key={i}>
+                          {Array.from({ length: 4 }).map((__, j) => (
+                            <td key={j}>
+                              <div className="skeleton-row" />
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
 
-                    {/* ACTIONS */}
-                    <td style={{ whiteSpace: 'nowrap' }}>
-                        {/* IN BUTTON */}
-                        <button
-                            className="btn btn-success btn-sm me-2"
-                            disabled={s.status === 'Present'}
-                            onClick={() => handleAction(s.student_id, 'IN')}
-                        >
-                            IN
-                        </button>
+                    {!loading && filtered.length === 0 && (
+                      <tr>
+                        <td colSpan={4}>
+                          <div className="empty-state">
+                            {search ? 'No students match your search.' : 'No students in this group yet.'}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
 
-                        {/* CANCEL BUTTON */}
-                        <button
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => handleAction(s.student_id, 'CANCEL')}
-                        >
-                            CANCEL
-                        </button>
-                    </td>
-                </tr>
-                ))}
-            </tbody>
-        </table>
+                    {!loading &&
+                      filtered.map((s) => {
+                        const status = getStudentStatus(s);
+                        return (
+                          <tr key={s.student_id} className={status === 'IN' ? 'row-present' : ''}>
+                            <td className="fw-semibold">{s.full_name || '\u2014'}</td>
+                            <td>{s.nickname || '\u2014'}</td>
+                            <td>
+                              {status === 'IN' && <span className="status-pill status-in">In</span>}
+                              {status === 'OUT' && <span className="status-pill status-out">Out</span>}
+                              {status === 'NOT_YET' && <span className="status-pill status-pending">Not yet</span>}
+                            </td>
+                            <td>
+                              <div className="d-flex justify-content-end gap-2">
+                                {status === 'NOT_YET' && (
+                                  <button
+                                    className="btn btn-sm btn-primary"
+                                    disabled={pendingId === s.student_id}
+                                    onClick={() => handleAction(s, 'IN')}
+                                  >
+                                    Check In
+                                  </button>
+                                )}
+                                {status === 'IN' && (
+                                  <>
+                                    <button
+                                      className="btn btn-sm btn-outline-secondary"
+                                      disabled={pendingId === s.student_id}
+                                      onClick={() => handleAction(s, 'OUT')}
+                                    >
+                                      Check Out
+                                    </button>
+                                    <button
+                                      className="btn btn-sm btn-link text-muted"
+                                      disabled={pendingId === s.student_id}
+                                      onClick={() => handleAction(s, 'CANCEL')}
+                                    >
+                                      Undo
+                                    </button>
+                                  </>
+                                )}
+                                {status === 'OUT' && (
+                                  <button
+                                    className="btn btn-sm btn-link text-muted"
+                                    disabled={pendingId === s.student_id}
+                                    onClick={() => handleAction(s, 'CANCEL')}
+                                  >
+                                    Reset
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
       </div>
     </>
   );

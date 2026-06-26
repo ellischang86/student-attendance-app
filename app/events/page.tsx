@@ -1,402 +1,618 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState, useCallback } from 'react';
 import Navbar from '@/components/Navbar';
+import { useToast } from '@/components/ToastProvider';
+
+type EventRow = {
+  event_id: number;
+  event_name: string;
+  event_description: string | null;
+  event_date: string;
+  group_count: number;
+};
+
+type GroupRow = {
+  group_id: number;
+  event_id: number;
+  group_name: string;
+  group_leaders: string | null;
+  member_count: number;
+};
+
+type Member = {
+  student_id: number;
+  full_name: string;
+  nickname: string | null;
+};
+
+function studentLabel(s: { full_name: string; nickname: string | null }) {
+  return s.nickname && s.nickname.trim() ? `${s.nickname} (${s.full_name})` : s.full_name;
+}
 
 export default function EventsPage() {
-  const [events, setEvents] = useState<any[]>([]);
-  const [groups, setGroups] = useState<any>({});
-  const [students, setStudents] = useState<any[]>([]);
-  const [members, setMembers] = useState<any>({});
-  const [searchInput, setSearchInput] = useState<any>({});
-  const [showSuggestions, setShowSuggestions] = useState<any>({});
+  const { showToast } = useToast();
 
-  const [form, setForm] = useState({
-    event_name: '',
-    event_description: '',
-    event_date: '',
-  });
+  const [events, setEvents] = useState<EventRow[]>([]);
+  const [loadingEvents, setLoadingEvents] = useState(true);
+  const [allStudents, setAllStudents] = useState<Member[]>([]);
 
-  const [editingId, setEditingId] = useState<number | null>(null);
+  const [showEventForm, setShowEventForm] = useState(false);
+  const [eventForm, setEventForm] = useState({ event_name: '', event_description: '', event_date: '' });
+  const [editingEventId, setEditingEventId] = useState<number | null>(null);
+  const [savingEvent, setSavingEvent] = useState(false);
 
-  // =============================
-  // FETCH EVENTS
-  // =============================
-  const fetchEvents = async () => {
-    const res = await fetch('/api/events');
-    const data = await res.json();
-    setEvents(data);
+  const [selectedEventId, setSelectedEventId] = useState<number | null>(null);
+  const [groups, setGroups] = useState<GroupRow[]>([]);
+  const [loadingGroups, setLoadingGroups] = useState(false);
+  const [membersByGroup, setMembersByGroup] = useState<Record<number, Member[]>>({});
 
-    data.forEach((e: any) => fetchGroups(e.event_id));
-  };
+  const [groupForm, setGroupForm] = useState({ group_name: '', group_leaders: '' });
+  const [addingGroup, setAddingGroup] = useState(false);
 
-  // =============================
-  // FETCH GROUPS
-  // =============================
-  const fetchGroups = async (eventId: number) => {
-    const res = await fetch(`/api/events/${eventId}/groups`);
-    const data = await res.json();
+  const [searchByGroup, setSearchByGroup] = useState<Record<number, string>>({});
 
-    setGroups((prev: any) => ({
-      ...prev,
-      [eventId]: data,
-    }));
-
-    data.forEach((g: any) => fetchMembers(g.group_id));
-  };
-
-  // =============================
-  // FETCH STUDENTS
-  // =============================
-  const fetchStudents = async () => {
-    const res = await fetch('/api/students');
-    const data = await res.json();
-    setStudents(data);
-  };
-
-  // =============================
-  // FETCH MEMBERS
-  // =============================
-  const fetchMembers = async (groupId: number) => {
-    const res = await fetch(`/api/groups/${groupId}/members`);
-    const data = await res.json();
-
-    setMembers((prev: any) => ({
-      ...prev,
-      [groupId]: data,
-    }));
-  };
-
-  useEffect(() => {
-    fetchEvents();
-    fetchStudents();
+  // ---------------------------------------------------------------------
+  // Loading
+  // ---------------------------------------------------------------------
+  const loadEvents = useCallback(async () => {
+    setLoadingEvents(true);
+    try {
+      const res = await fetch('/api/events');
+      const data = await res.json();
+      setEvents(data);
+    } catch {
+      showToast('Failed to load events.', 'error');
+    } finally {
+      setLoadingEvents(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // =============================
-  // EVENT CRUD
-  // =============================
-  const handleSubmit = async (e: any) => {
-    e.preventDefault();
+  const loadStudents = useCallback(async () => {
+    try {
+      const res = await fetch('/api/students');
+      const data = await res.json();
+      setAllStudents(data);
+    } catch {
+      // students search just won't populate
+    }
+  }, []);
 
-    if (editingId) {
-      await fetch(`/api/events/${editingId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
-      });
-    } else {
-      await fetch('/api/events', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
-      });
+  const loadGroups = useCallback(
+    async (eventId: number) => {
+      setLoadingGroups(true);
+      try {
+        const res = await fetch(`/api/events/${eventId}/groups`);
+        const data: GroupRow[] = await res.json();
+        setGroups(data);
+
+        const entries = await Promise.all(
+          data.map(async (g) => {
+            const r = await fetch(`/api/groups/${g.group_id}/members`);
+            const m = await r.json();
+            return [g.group_id, m] as const;
+          })
+        );
+        setMembersByGroup(Object.fromEntries(entries));
+      } catch {
+        showToast('Failed to load groups.', 'error');
+      } finally {
+        setLoadingGroups(false);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
+  useEffect(() => {
+    loadEvents();
+    loadStudents();
+  }, [loadEvents, loadStudents]);
+
+  // ---------------------------------------------------------------------
+  // Event CRUD
+  // ---------------------------------------------------------------------
+  const openNewEventForm = () => {
+    setEventForm({ event_name: '', event_description: '', event_date: '' });
+    setEditingEventId(null);
+    setShowEventForm(true);
+  };
+
+  const openEditEventForm = (event: EventRow) => {
+    setEventForm({
+      event_name: event.event_name,
+      event_description: event.event_description || '',
+      event_date: event.event_date?.slice(0, 10) || '',
+    });
+    setEditingEventId(event.event_id);
+    setShowEventForm(true);
+  };
+
+  const submitEventForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!eventForm.event_name.trim() || !eventForm.event_date) {
+      showToast('Event name and date are required.', 'error');
+      return;
     }
 
-    setForm({ event_name: '', event_description: '', event_date: '' });
-    setEditingId(null);
-    fetchEvents();
+    setSavingEvent(true);
+    try {
+      const res = await fetch(editingEventId ? `/api/events/${editingEventId}` : '/api/events', {
+        method: editingEventId ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(eventForm),
+      });
+      const data = await res.json();
+
+      if (!data.success) {
+        showToast(data.message || 'Could not save event.', 'error');
+        return;
+      }
+
+      showToast(editingEventId ? 'Event updated' : 'Event created', 'success');
+      setShowEventForm(false);
+      setEditingEventId(null);
+      await loadEvents();
+    } catch {
+      showToast('Could not save event.', 'error');
+    } finally {
+      setSavingEvent(false);
+    }
   };
 
-  const handleEdit = (event: any) => {
-    setForm({
-      event_name: event.event_name,
-      event_description: event.event_description,
-      event_date: event.event_date,
-    });
-    setEditingId(event.event_id);
+  const deleteEvent = async (id: number) => {
+    if (!confirm('Delete this event? Its groups and attendance records will also be deleted.')) return;
+
+    try {
+      const res = await fetch(`/api/events/${id}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!data.success) {
+        showToast(data.message || 'Could not delete event.', 'error');
+        return;
+      }
+      showToast('Event deleted', 'success');
+      if (selectedEventId === id) {
+        setSelectedEventId(null);
+        setGroups([]);
+        setMembersByGroup({});
+      }
+      await loadEvents();
+    } catch {
+      showToast('Could not delete event.', 'error');
+    }
   };
 
-  const handleDelete = async (id: number) => {
-    await fetch(`/api/events/${id}`, { method: 'DELETE' });
-    fetchEvents();
+  // ---------------------------------------------------------------------
+  // Select event
+  // ---------------------------------------------------------------------
+  const selectEvent = (id: number) => {
+    setSelectedEventId(id);
+    setGroupForm({ group_name: '', group_leaders: '' });
+    loadGroups(id);
   };
 
-  // =============================
-  // GROUP
-  // =============================
-  const addGroup = async (eventId: number) => {
-    const name = prompt('Enter group name');
-    if (!name) return;
-
-    await fetch(`/api/events/${eventId}/groups`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ group_name: name }),
-    });
-
-    fetchGroups(eventId);
+  const closeEventPanel = () => {
+    setSelectedEventId(null);
+    setGroups([]);
+    setMembersByGroup({});
   };
 
-  const deleteGroup = async (groupId: number, eventId: number) => {
-    await fetch(`/api/events/${eventId}/groups`, {
-      method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ group_id: groupId }),
-    });
+  // ---------------------------------------------------------------------
+  // Groups
+  // ---------------------------------------------------------------------
+  const submitGroupForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedEventId) return;
+    if (!groupForm.group_name.trim()) {
+      showToast('Group name is required.', 'error');
+      return;
+    }
 
-    fetchGroups(eventId);
+    setAddingGroup(true);
+    try {
+      const res = await fetch(`/api/events/${selectedEventId}/groups`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(groupForm),
+      });
+      const data = await res.json();
+      if (!data.success) {
+        showToast(data.message || 'Could not add group.', 'error');
+        return;
+      }
+      showToast('Group added', 'success');
+      setGroupForm({ group_name: '', group_leaders: '' });
+      await loadGroups(selectedEventId);
+      await loadEvents();
+    } catch {
+      showToast('Could not add group.', 'error');
+    } finally {
+      setAddingGroup(false);
+    }
   };
 
-  // =============================
-  // HELPER FUNCTIONS
-  // =============================
-  const getFilteredStudents = (groupId: number) => {
-    const searchText = (searchInput[groupId] || '')?.toLowerCase() || '';
-    if (!searchText) return [];
+  const deleteGroup = async (groupId: number) => {
+    if (!selectedEventId) return;
+    if (!confirm('Delete this group? Its members will be unassigned.')) return;
 
-    // Get already added members
-    const memberIds = members[groupId]?.map((m: any) => m.student_id) || [];
-
-    return students.filter((s: any) => {
-      if (!s) return false;
-      
-      const nickname = (s.nickname || '').toLowerCase();
-      const fullName = (s.full_name || '').toLowerCase();
-      const matchesSearch = nickname.includes(searchText) || fullName.includes(searchText);
-      const notAlreadyAdded = !memberIds.includes(s.student_id);
-      return matchesSearch && notAlreadyAdded;
-    });
+    try {
+      const res = await fetch(`/api/events/${selectedEventId}/groups`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ group_id: groupId }),
+      });
+      const data = await res.json();
+      if (!data.success) {
+        showToast(data.message || 'Could not delete group.', 'error');
+        return;
+      }
+      showToast('Group deleted', 'success');
+      await loadGroups(selectedEventId);
+      await loadEvents();
+    } catch {
+      showToast('Could not delete group.', 'error');
+    }
   };
 
-  // =============================
-  // MEMBERS
-  // =============================
-  const addMember = async (groupId: number, studentId: number, studentName: string) => {
-    if (!studentId) return;
+  // ---------------------------------------------------------------------
+  // Members
+  // ---------------------------------------------------------------------
+  // A student can only belong to one group per event (enforced by the
+  // table's primary key), so we surface which group each student is
+  // currently in, anywhere in this event.
+  const currentGroupByStudent = useMemo(() => {
+    const map: Record<number, string> = {};
+    for (const g of groups) {
+      for (const m of membersByGroup[g.group_id] || []) {
+        map[m.student_id] = g.group_name;
+      }
+    }
+    return map;
+  }, [groups, membersByGroup]);
 
-    await fetch(`/api/groups/${groupId}/members`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        group_id: groupId,
-        student_id: studentId,
-      }),
-    });
+  const getSuggestions = (groupId: number) => {
+    const q = (searchByGroup[groupId] || '').trim().toLowerCase();
+    if (!q) return [];
+    const memberIds = (membersByGroup[groupId] || []).map((m) => m.student_id);
+    return allStudents
+      .filter((s) => {
+        if (memberIds.includes(s.student_id)) return false;
+        return (
+          s.full_name?.toLowerCase().includes(q) || s.nickname?.toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 8);
+  };
 
-    // Clear search input after adding
-    setSearchInput({ ...searchInput, [groupId]: '' });
-    setShowSuggestions({ ...showSuggestions, [groupId]: false });
-    fetchMembers(groupId);
+  const addMember = async (groupId: number, studentId: number) => {
+    try {
+      const res = await fetch(`/api/groups/${groupId}/members`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ group_id: groupId, student_id: studentId }),
+      });
+      const data = await res.json();
+      if (!data.success) {
+        showToast(data.message || 'Could not add member.', 'error');
+        return;
+      }
+      showToast('Member assigned', 'success');
+      setSearchByGroup((prev) => ({ ...prev, [groupId]: '' }));
+      if (selectedEventId) await loadGroups(selectedEventId);
+    } catch {
+      showToast('Could not add member.', 'error');
+    }
   };
 
   const removeMember = async (groupId: number, studentId: number) => {
-    await fetch(`/api/groups/${groupId}/members`, {
-      method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        group_id: groupId,
-        student_id: studentId,
-      }),
-    });
-
-    fetchMembers(groupId);
+    try {
+      const res = await fetch(`/api/groups/${groupId}/members`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ group_id: groupId, student_id: studentId }),
+      });
+      const data = await res.json();
+      if (!data.success) {
+        showToast(data.message || 'Could not remove member.', 'error');
+        return;
+      }
+      showToast('Member removed', 'info');
+      if (selectedEventId) await loadGroups(selectedEventId);
+    } catch {
+      showToast('Could not remove member.', 'error');
+    }
   };
 
-  // =============================
+  const selectedEvent = events.find((e) => e.event_id === selectedEventId) || null;
+
+  // ---------------------------------------------------------------------
   // UI
-  // =============================
+  // ---------------------------------------------------------------------
   return (
     <>
       <Navbar />
+      <div className="page-shell">
+        <div className="container py-4">
+          <div className="page-header d-flex flex-wrap justify-content-between align-items-end gap-3">
+            <div>
+              <h2>Events</h2>
+              <p>Create events, build groups, and assign students.</p>
+            </div>
+            <button className="btn btn-primary" onClick={openNewEventForm}>
+              + New Event
+            </button>
+          </div>
 
-      <div className="container mt-4">
-        <h2>Event Management</h2>
-
-        {/* FORM */}
-        <form onSubmit={handleSubmit} className="mb-4">
-          <input
-            className="form-control mb-2"
-            placeholder="Event Name"
-            value={form.event_name}
-            onChange={(e) =>
-              setForm({ ...form, event_name: e.target.value })
-            }
-          />
-
-          <textarea
-            className="form-control mb-2"
-            placeholder="Description"
-            value={form.event_description}
-            onChange={(e) =>
-              setForm({ ...form, event_description: e.target.value })
-            }
-          />
-
-          <input
-            type="date"
-            className="form-control mb-2"
-            value={form.event_date}
-            onChange={(e) =>
-              setForm({ ...form, event_date: e.target.value })
-            }
-          />
-
-          <button className="btn btn-primary">
-            {editingId ? 'Update Event' : 'Add Event'}
-          </button>
-        </form>
-
-        {/* EVENTS */}
-        {events.map((e) => (
-          <div key={e.event_id} className="card mb-3">
-            <div className="card-body">
-              <h5>{e.event_name}</h5>
-              <p>{e.event_description}</p>
-              <p>{e.event_date}</p>
-
-              <a
-                href={`/events/${e.event_id}/attendance`}
-                className="btn btn-info btn-sm me-2"
-              >
-                Take Attendance
-              </a>
-
-              <button
-                className="btn btn-warning btn-sm me-2"
-                onClick={() => handleEdit(e)}
-              >
-                Edit
-              </button>
-
-              <button
-                className="btn btn-danger btn-sm"
-                onClick={() => handleDelete(e.event_id)}
-              >
-                Delete
-              </button>
-
-              {/* GROUP SECTION */}
-              <div className="mt-4 border-top pt-3">
-
-                <div className="d-flex justify-content-between align-items-center mb-2">
-                  <h6 className="mb-0">Groups</h6>
-
+          {showEventForm && (
+            <div className="card-modern p-3 p-md-4 mb-4">
+              <h5 className="mb-3">{editingEventId ? 'Edit Event' : 'New Event'}</h5>
+              <form onSubmit={submitEventForm}>
+                <div className="row g-3">
+                  <div className="col-md-6">
+                    <label className="form-label small text-muted">Event name</label>
+                    <input
+                      className="form-control"
+                      value={eventForm.event_name}
+                      onChange={(e) => setEventForm({ ...eventForm, event_name: e.target.value })}
+                      placeholder="e.g. Vacation Bible School"
+                    />
+                  </div>
+                  <div className="col-md-6">
+                    <label className="form-label small text-muted">Date</label>
+                    <input
+                      type="date"
+                      className="form-control"
+                      value={eventForm.event_date}
+                      onChange={(e) => setEventForm({ ...eventForm, event_date: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-12">
+                    <label className="form-label small text-muted">Description (optional)</label>
+                    <textarea
+                      className="form-control"
+                      rows={2}
+                      value={eventForm.event_description}
+                      onChange={(e) => setEventForm({ ...eventForm, event_description: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <div className="d-flex gap-2 mt-3">
+                  <button className="btn btn-primary" disabled={savingEvent}>
+                    {savingEvent ? 'Saving…' : editingEventId ? 'Save Changes' : 'Create Event'}
+                  </button>
                   <button
-                    className="btn btn-primary btn-sm"
-                    onClick={() => addGroup(e.event_id)}
+                    type="button"
+                    className="btn btn-link text-muted"
+                    onClick={() => setShowEventForm(false)}
                   >
-                    Add Group
+                    Cancel
                   </button>
                 </div>
+              </form>
+            </div>
+          )}
 
-                {/* NO GROUP */}
-                {(!groups[e.event_id] || groups[e.event_id].length === 0) && (
-                  <p className="text-muted">No groups created</p>
-                )}
+          {loadingEvents && (
+            <div className="row g-3 mb-4">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <div className="col-md-6 col-lg-4" key={i}>
+                  <div className="card-modern p-3">
+                    <div className="skeleton-row mb-2" style={{ width: '70%' }} />
+                    <div className="skeleton-row" style={{ width: '40%' }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
-                {/* GROUP LIST */}
-                {groups[e.event_id]?.map((g: any) => (
-                  <div key={g.group_id} className="card mb-2">
-                    <div className="card-body p-2">
+          {!loadingEvents && events.length === 0 && (
+            <div className="empty-state card-modern py-5 mb-4">
+              No events yet. Create your first event to get started.
+            </div>
+          )}
 
-                      {/* GROUP HEADER */}
-                      <div className="d-flex justify-content-between align-items-center">
-                        <strong>{g.group_name}</strong>
+          <div className="row g-3 mb-4">
+            {events.map((ev) => {
+              const isSelected = ev.event_id === selectedEventId;
+              const hasGroups = ev.group_count > 0;
+              return (
+                <div className="col-md-6 col-lg-4" key={ev.event_id}>
+                  <div
+                    className="card-modern p-3 h-100 d-flex flex-column"
+                    style={isSelected ? { borderColor: 'var(--brand)', boxShadow: '0 0 0 3px var(--brand-light)' } : {}}
+                  >
+                    <div className="d-flex justify-content-between align-items-start mb-1">
+                      <h5 className="mb-0">{ev.event_name}</h5>
+                      <span className="badge rounded-pill bg-secondary-subtle text-secondary">
+                        {ev.group_count} group{ev.group_count === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                    <p className="text-muted small mb-1">
+                      {new Date(ev.event_date).toLocaleDateString(undefined, {
+                        year: 'numeric',
+                        month: 'short',
+                        day: 'numeric',
+                      })}
+                    </p>
+                    {ev.event_description && (
+                      <p className="small mb-3 flex-grow-1">{ev.event_description}</p>
+                    )}
 
-                        <button
-                          className="btn btn-outline-danger btn-sm"
-                          onClick={() =>
-                            deleteGroup(g.group_id, e.event_id)
-                          }
+                    <div className="d-flex flex-wrap gap-2 mt-auto pt-2">
+                      <button
+                        className={`btn btn-sm ${isSelected ? 'btn-primary' : 'btn-outline-primary'}`}
+                        onClick={() => (isSelected ? closeEventPanel() : selectEvent(ev.event_id))}
+                      >
+                        {isSelected ? 'Managing…' : 'Manage Groups'}
+                      </button>
+
+                      {hasGroups ? (
+                        <a href={`/events/${ev.event_id}/attendance`} className="btn btn-sm btn-outline-secondary">
+                          Take Attendance
+                        </a>
+                      ) : (
+                        <span
+                          className="btn btn-sm btn-outline-secondary disabled"
+                          title="Add a group first"
+                          style={{ pointerEvents: 'none', opacity: 0.5 }}
                         >
-                          Delete
-                        </button>
-                      </div>
+                          Take Attendance
+                        </span>
+                      )}
 
-                      {/* ADD MEMBER */}
-                      <div className="mt-2 position-relative">
-                        <div className="d-flex gap-2">
+                      <button className="btn btn-sm btn-link text-muted" onClick={() => openEditEventForm(ev)}>
+                        Edit
+                      </button>
+                      <button className="btn btn-sm btn-link text-danger" onClick={() => deleteEvent(ev.event_id)}>
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {selectedEvent && (
+            <div className="card-modern p-3 p-md-4">
+              <div className="d-flex justify-content-between align-items-center mb-3">
+                <h4 className="mb-0">Groups for &ldquo;{selectedEvent.event_name}&rdquo;</h4>
+                <button className="btn btn-sm btn-link text-muted" onClick={closeEventPanel}>
+                  Close
+                </button>
+              </div>
+
+              <form onSubmit={submitGroupForm} className="row g-2 align-items-end mb-4">
+                <div className="col-sm-5">
+                  <label className="form-label small text-muted">Group name</label>
+                  <input
+                    className="form-control"
+                    placeholder="e.g. Toddlers"
+                    value={groupForm.group_name}
+                    onChange={(e) => setGroupForm({ ...groupForm, group_name: e.target.value })}
+                  />
+                </div>
+                <div className="col-sm-5">
+                  <label className="form-label small text-muted">Leader (optional)</label>
+                  <input
+                    className="form-control"
+                    placeholder="e.g. Sister Mary"
+                    value={groupForm.group_leaders}
+                    onChange={(e) => setGroupForm({ ...groupForm, group_leaders: e.target.value })}
+                  />
+                </div>
+                <div className="col-sm-2">
+                  <button className="btn btn-primary w-100" disabled={addingGroup}>
+                    {addingGroup ? 'Adding…' : 'Add Group'}
+                  </button>
+                </div>
+              </form>
+
+              {loadingGroups && (
+                <div className="row g-3">
+                  {Array.from({ length: 2 }).map((_, i) => (
+                    <div className="col-md-6" key={i}>
+                      <div className="card-modern p-3">
+                        <div className="skeleton-row" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {!loadingGroups && groups.length === 0 && (
+                <div className="empty-state">No groups yet — add one above.</div>
+              )}
+
+              <div className="row g-3">
+                {groups.map((g) => {
+                  const members = membersByGroup[g.group_id] || [];
+                  const suggestions = getSuggestions(g.group_id);
+                  return (
+                    <div className="col-md-6" key={g.group_id}>
+                      <div className="card-modern p-3 h-100">
+                        <div className="d-flex justify-content-between align-items-start mb-1">
+                          <div>
+                            <h6 className="mb-0">{g.group_name}</h6>
+                            {g.group_leaders && (
+                              <p className="text-muted small mb-0">Led by {g.group_leaders}</p>
+                            )}
+                          </div>
+                          <button
+                            className="btn btn-sm btn-link text-danger p-0"
+                            onClick={() => deleteGroup(g.group_id)}
+                          >
+                            Delete
+                          </button>
+                        </div>
+
+                        <div className="position-relative mt-2 mb-2">
                           <input
                             type="text"
                             className="form-control form-control-sm"
-                            placeholder="Search student by name or nickname..."
-                            value={searchInput[g.group_id] || ''}
-                            onChange={(e) => {
-                              setSearchInput({
-                                ...searchInput,
-                                [g.group_id]: e.target.value,
-                              });
-                              setShowSuggestions({
-                                ...showSuggestions,
-                                [g.group_id]: e.target.value.length > 0,
-                              });
-                            }}
-                            onFocus={() =>
-                              setShowSuggestions({
-                                ...showSuggestions,
-                                [g.group_id]: searchInput[g.group_id]?.length > 0,
-                              })
+                            placeholder="Search a student to add…"
+                            value={searchByGroup[g.group_id] || ''}
+                            onChange={(e) =>
+                              setSearchByGroup((prev) => ({ ...prev, [g.group_id]: e.target.value }))
                             }
                           />
+                          {searchByGroup[g.group_id] && (
+                            <div
+                              className="position-absolute bg-white border rounded mt-1 shadow-sm"
+                              style={{ width: '100%', maxHeight: 220, overflowY: 'auto', zIndex: 20 }}
+                            >
+                              {suggestions.length === 0 && (
+                                <div className="p-2 small text-muted">No matching students</div>
+                              )}
+                              {suggestions.map((s) => {
+                                const elsewhere = currentGroupByStudent[s.student_id];
+                                return (
+                                  <button
+                                    type="button"
+                                    key={s.student_id}
+                                    className="d-block w-100 text-start p-2 border-bottom small btn btn-light rounded-0"
+                                    onClick={() => addMember(g.group_id, s.student_id)}
+                                  >
+                                    <strong>{studentLabel(s)}</strong>
+                                    {elsewhere && (
+                                      <span className="text-muted"> — move from {elsewhere}</span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
 
-                        {/* SUGGESTIONS DROPDOWN */}
-                        {showSuggestions[g.group_id] && getFilteredStudents(g.group_id).length > 0 && (
-                          <div className="position-absolute bg-white border rounded mt-1" style={{ width: '100%', maxHeight: '200px', overflowY: 'auto', zIndex: 10 }}>
-                            {getFilteredStudents(g.group_id).map((s: any) => (
-                              <div
-                                key={s.student_id}
-                                className="p-2 border-bottom cursor-pointer"
-                                style={{ cursor: 'pointer' }}
-                                onClick={() =>
-                                  addMember(g.group_id, s.student_id, s.nickname)
-                                }
-                                onMouseEnter={(e) =>
-                                  (e.currentTarget.style.backgroundColor = '#f8f9fa')
-                                }
-                                onMouseLeave={(e) =>
-                                  (e.currentTarget.style.backgroundColor = 'white')
-                                }
-                              >
-                                <small>
-                                  <strong>{s.nickname}</strong> - {s.full_name}
-                                </small>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-
-                        {showSuggestions[g.group_id] && getFilteredStudents(g.group_id).length === 0 && searchInput[g.group_id] && (
-                          <div className="position-absolute bg-white border rounded mt-1 p-2" style={{ width: '100%', zIndex: 10 }}>
-                            <small className="text-muted">No matching students</small>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* MEMBER LIST */}
-                      <div className="mt-2">
-                        {members[g.group_id]?.length === 0 && (
-                          <p className="text-muted small mb-1">No members</p>
-                        )}
-
-                        {members[g.group_id]?.map((m: any) => (
-                          <div
-                            key={m.student_id}
-                            className="d-flex justify-content-between align-items-center border rounded px-2 py-1 mb-1"
-                          >
-                            <span>
-                              {m.nickname} - {m.full_name}
-                            </span>
-
-                            <button
-                              className="btn btn-outline-danger btn-sm"
-                              onClick={() =>
-                                removeMember(g.group_id, m.student_id)
-                              }
+                        <div>
+                          {members.length === 0 && (
+                            <p className="text-muted small mb-0">No members yet.</p>
+                          )}
+                          {members.map((m) => (
+                            <div
+                              key={m.student_id}
+                              className="d-flex justify-content-between align-items-center px-2 py-1 mb-1 rounded"
+                              style={{ background: 'var(--bg)' }}
                             >
-                              Remove
-                            </button>
-                          </div>
-                        ))}
+                              <span className="small">{studentLabel(m)}</span>
+                              <button
+                                className="btn btn-sm btn-link text-muted p-0"
+                                onClick={() => removeMember(g.group_id, m.student_id)}
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          ))}
+                        </div>
                       </div>
-
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
-          </div>
-        ))}
+          )}
+        </div>
       </div>
     </>
   );

@@ -1,58 +1,56 @@
 import { NextResponse } from 'next/server';
 import pool from '@/lib/db';
-import { cookies } from 'next/headers';
-import jwt from 'jsonwebtoken';
+import { requireAdmin, requireAuth } from '@/lib/auth';
 
-// ✅ UPDATE
-export async function PUT(req: Request, { params }: any) {
-  const cookieStore = await cookies();
-  const token = cookieStore.get('token')?.value;
+type Params = { params: Promise<{ id: string }> };
 
-  if (!token) return NextResponse.json({ success: false });
+// GET a single event (used by the event attendance page to show its name)
+export async function GET(_req: Request, { params }: Params) {
+  const auth = await requireAuth();
+  if (auth.error) return auth.error;
 
-  try {
-    const user: any = jwt.verify(token, process.env.JWT_SECRET as string);
+  const { id } = await params;
 
-    if (user.role !== 'admin') {
-      return NextResponse.json({ success: false });
-    }
+  const [rows]: any = await pool.query('SELECT * FROM events WHERE event_id = ?', [id]);
 
-    const { event_name, event_description, event_date } = await req.json();
-
-    await pool.query(
-      'UPDATE events SET event_name=?, event_description=?, event_date=? WHERE event_id=?',
-      [event_name, event_description, event_date, params.id]
-    );
-
-    return NextResponse.json({ success: true });
-
-  } catch {
-    return NextResponse.json({ success: false });
+  if (rows.length === 0) {
+    return NextResponse.json({ success: false, message: 'Event not found.' }, { status: 404 });
   }
+
+  return NextResponse.json({ success: true, event: rows[0] });
 }
 
-// ✅ DELETE
-export async function DELETE(req: Request, { params }: any) {
-  const cookieStore = await cookies();
-  const token = cookieStore.get('token')?.value;
+// UPDATE
+export async function PUT(req: Request, { params }: Params) {
+  const auth = await requireAdmin();
+  if (auth.error) return auth.error;
 
-  if (!token) return NextResponse.json({ success: false });
+  const { id } = await params;
+  const { event_name, event_description, event_date } = await req.json();
 
-  try {
-    const user: any = jwt.verify(token, process.env.JWT_SECRET as string);
-
-    if (user.role !== 'admin') {
-      return NextResponse.json({ success: false });
-    }
-
-    await pool.query(
-      'DELETE FROM events WHERE event_id=?',
-      [params.id]
+  if (!event_name || !event_date) {
+    return NextResponse.json(
+      { success: false, message: 'Event name and date are required.' },
+      { status: 400 }
     );
-
-    return NextResponse.json({ success: true });
-
-  } catch {
-    return NextResponse.json({ success: false });
   }
+
+  await pool.query(
+    'UPDATE events SET event_name=?, event_description=?, event_date=? WHERE event_id=?',
+    [event_name, event_description ?? null, event_date, id]
+  );
+
+  return NextResponse.json({ success: true });
+}
+
+// DELETE
+export async function DELETE(_req: Request, { params }: Params) {
+  const auth = await requireAdmin();
+  if (auth.error) return auth.error;
+
+  const { id } = await params;
+
+  await pool.query('DELETE FROM events WHERE event_id=?', [id]);
+
+  return NextResponse.json({ success: true });
 }
