@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
-import Navbar from '@/components/Navbar';
+
 import { useToast } from '@/components/ToastProvider';
 
 type Student = {
@@ -10,6 +10,7 @@ type Student = {
   nickname: string | null;
   birthdate: string | null;
   active_nlk: boolean;
+  member_type: 'yes' | 'no';
   class_id: number | null;
   class_name: string | null;
   status: 'NOT_YET' | 'IN' | 'OUT';
@@ -19,7 +20,7 @@ type Student = {
 
 type ClassOption = { class_id: number; class_name: string };
 
-type EditableField = 'nickname' | 'full_name' | 'class_id' | 'birthdate';
+type EditableField = 'nickname' | 'full_name' | 'class_id' | 'birthdate' | 'member_type';
 
 const SCHEDULES = ['10AM', '4PM'] as const;
 
@@ -43,11 +44,14 @@ export default function AttendancePage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [includeInactive, setIncludeInactive] = useState(false);
+  const [activeOnly, setActiveOnly] = useState(true);
   const [pendingId, setPendingId] = useState<number | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'NOT_YET' | 'IN' | 'OUT'>('ALL');
+  const [memberFilter, setMemberFilter] = useState<'ALL' | 'yes' | 'no'>('ALL');
+  const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
 
   // ----- Quick add -----
-  const [quickAdd, setQuickAdd] = useState({ nickname: '', class_id: '', full_name: '', birthdate: '' });
+  const [quickAdd, setQuickAdd] = useState({ nickname: '', class_id: '', full_name: '', birthdate: '', member_type: 'yes' as 'yes' | 'no' });
   const [addingStudent, setAddingStudent] = useState(false);
 
   // ----- Inline cell editing -----
@@ -55,6 +59,19 @@ export default function AttendancePage() {
   const [editValue, setEditValue] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
   const skipBlurCommitRef = useRef(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const actionsMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      if (actionsMenuRef.current && !actionsMenuRef.current.contains(event.target as Node)) {
+        setActionsMenuOpen(false);
+      }
+    }
+
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   const loadStudents = useCallback(async () => {
     setLoading(true);
@@ -62,7 +79,7 @@ export default function AttendancePage() {
       const params = new URLSearchParams({
         schedule,
         date: selectedDate,
-        includeInactive: includeInactive ? '1' : '0',
+        includeInactive: activeOnly ? '0' : '1',
       });
       const res = await fetch(`/api/attendance?${params.toString()}`);
       const data = await res.json();
@@ -77,7 +94,7 @@ export default function AttendancePage() {
       setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [schedule, includeInactive, selectedDate]);
+  }, [schedule, activeOnly, selectedDate]);
 
   const loadClasses = useCallback(async () => {
     try {
@@ -116,8 +133,10 @@ export default function AttendancePage() {
       }
 
       const name = displayName(student);
-      if (action === 'IN') showToast(`${name} checked in`, 'success');
-      else if (action === 'OUT') showToast(`${name} checked out`, 'success');
+      if (action === 'IN') {
+        showToast(`${name} checked in`, 'success');
+        window.setTimeout(() => searchInputRef.current?.focus(), 0);
+      } else if (action === 'OUT') showToast(`${name} checked out`, 'success');
       else showToast(`${name} reset`, 'info');
 
       await loadStudents();
@@ -125,6 +144,43 @@ export default function AttendancePage() {
       showToast('Action failed.', 'error');
     } finally {
       setPendingId(null);
+    }
+  };
+
+  // ---------------------------------------------------------------------
+  // Bulk actions
+  // ---------------------------------------------------------------------
+  const handleBulkAction = async (action: 'OUT' | 'CANCEL') => {
+    const targets = action === 'OUT'
+      ? students.filter((s) => s.status === 'IN')
+      : students.filter((s) => s.status === 'IN' || s.status === 'OUT');
+
+    if (targets.length === 0) {
+      showToast('No students to update.', 'info');
+      return;
+    }
+
+    try {
+      await Promise.all(
+        targets.map((s) =>
+          fetch('/api/attendance', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ student_id: s.student_id, schedule, date: selectedDate, action }),
+          })
+        )
+      );
+      showToast(
+        action === 'OUT'
+          ? `${targets.length} student(s) checked out`
+          : `${targets.length} student(s) reset`,
+        'success'
+      );
+      await loadStudents();
+    } catch {
+      showToast('Bulk action failed.', 'error');
+    } finally {
+      setActionsMenuOpen(false);
     }
   };
 
@@ -144,6 +200,7 @@ export default function AttendancePage() {
           full_name: quickAdd.full_name.trim() || null,
           birthdate: quickAdd.birthdate || null,
           active_nlk: 1,
+          member_type: quickAdd.member_type,
         }),
       });
       const data = await res.json();
@@ -157,7 +214,7 @@ export default function AttendancePage() {
         `${quickAdd.nickname.trim() || quickAdd.full_name.trim() || 'Student'} added`,
         'success'
       );
-      setQuickAdd({ nickname: '', class_id: '', full_name: '', birthdate: '' });
+      setQuickAdd({ nickname: '', class_id: '', full_name: '', birthdate: '', member_type: 'yes' });
       await loadStudents();
     } catch {
       showToast('Could not add student.', 'error');
@@ -175,6 +232,7 @@ export default function AttendancePage() {
     else if (field === 'full_name') current = student.full_name || '';
     else if (field === 'birthdate') current = student.birthdate ? student.birthdate.slice(0, 10) : '';
     else if (field === 'class_id') current = student.class_id ? String(student.class_id) : '';
+    else if (field === 'member_type') current = student.member_type || 'yes';
 
     setEditing({ studentId: student.student_id, field });
     setEditValue(current);
@@ -196,6 +254,7 @@ export default function AttendancePage() {
     let valueToSend: string | number | null = rawValue;
     if (field === 'class_id') valueToSend = rawValue ? Number(rawValue) : null;
     if (field === 'birthdate') valueToSend = rawValue || null;
+    if (field === 'member_type') valueToSend = rawValue || 'yes';
 
     setSavingEdit(true);
     try {
@@ -231,23 +290,43 @@ export default function AttendancePage() {
   // ---------------------------------------------------------------------
   // Derived data
   // ---------------------------------------------------------------------
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return students;
-    return students.filter((s) => {
-      return (
-        s.full_name?.toLowerCase().includes(q) ||
-        s.nickname?.toLowerCase().includes(q) ||
-        s.class_name?.toLowerCase().includes(q)
-      );
-    });
-  }, [students, search]);
+ const filtered = useMemo(() => {
+  const q = search.trim().toLowerCase();
+  return students.filter((s) => {
+    const matchesSearch =
+      !q ||
+      s.full_name?.toLowerCase().includes(q) ||
+      s.nickname?.toLowerCase().includes(q);
+
+    const matchesStatus = statusFilter === 'ALL' || s.status === statusFilter;
+    const matchesMember = memberFilter === 'ALL' || s.member_type === memberFilter;
+
+    return matchesSearch && matchesStatus && matchesMember;
+  });
+}, [students, search, statusFilter, memberFilter]);
 
   const stats = useMemo(() => {
-    const inCount = students.filter((s) => s.status === 'IN').length;
-    const outCount = students.filter((s) => s.status === 'OUT').length;
-    const pending = students.length - inCount - outCount;
-    return { total: students.length, inCount, outCount, pending };
+    const summarize = (group: Student[]) => {
+      const inCount = group.filter((s) => s.status === 'IN').length;
+      const outCount = group.filter((s) => s.status === 'OUT').length;
+      const pending = group.length - inCount - outCount;
+      return { total: group.length, inCount, outCount, pending };
+    };
+
+    const allStats = summarize(students);
+    const memberGroup = students.filter((s) => s.member_type === 'yes');
+    const nonMemberGroup = students.filter((s) => s.member_type === 'no');
+
+    return {
+      total: allStats.total,
+      inCount: allStats.inCount,
+      outCount: allStats.outCount,
+      pending: allStats.pending,
+      memberCount: memberGroup.length,
+      nonMemberCount: nonMemberGroup.length,
+      members: summarize(memberGroup),
+      nonMembers: summarize(nonMemberGroup),
+    };
   }, [students]);
 
   // ---------------------------------------------------------------------
@@ -365,11 +444,46 @@ export default function AttendancePage() {
     );
   };
 
+  const renderEditableMemberType = (student: Student) => {
+    const isEditing = editing?.studentId === student.student_id && editing.field === 'member_type';
+
+    if (isEditing) {
+      return (
+        <select
+          autoFocus
+          className="form-select form-select-sm editable-cell-input"
+          value={editValue}
+          disabled={savingEdit}
+          onChange={(e) => {
+            setEditValue(e.target.value);
+            commitEdit(student.student_id, 'member_type', e.target.value);
+          }}
+          onBlur={(e) => onBlurCommit(student.student_id, 'member_type', e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') cancelEdit();
+          }}
+        >
+          <option value="yes">Yes</option>
+          <option value="no">No</option>
+        </select>
+      );
+    }
+
+    return (
+      <span
+        className="editable-cell"
+        title="Double-click to edit"
+        onDoubleClick={() => startEdit(student, 'member_type')}
+      >
+        {student.member_type === 'yes' ? 'Yes' : 'No'}
+      </span>
+    );
+  };
+
   return (
     <>
-      <Navbar />
       <div className="page-shell">
-        <div className="container py-4">
+        <div className="container pt-2 pb-4">
 
           {/* Page title */}
           {/* <div className="page-header">
@@ -379,7 +493,7 @@ export default function AttendancePage() {
           {/* Quick add row */}
           <form onSubmit={handleQuickAdd} className="card-modern p-3 mb-4">
             <div className="row g-2 align-items-end">
-              <div className="col-6 col-md-3">
+              <div className="col-6 col-md-2">
                 <label className="form-label small text-muted mb-1">Nickname</label>
                 <input
                   className="form-control form-control-sm"
@@ -403,7 +517,18 @@ export default function AttendancePage() {
                   ))}
                 </select>
               </div>
-              <div className="col-7 col-md-4">
+              <div className="col-6 col-md-2">
+                <label className="form-label small text-muted mb-1">Member Type</label>
+                <select
+                  className="form-select form-select-sm"
+                  value={quickAdd.member_type}
+                  onChange={(e) => setQuickAdd({ ...quickAdd, member_type: e.target.value as 'yes' | 'no' })}
+                >
+                  <option value="yes">Yes</option>
+                  <option value="no">No</option>
+                </select>
+              </div>
+              <div className="col-7 col-md-3">
                 <label className="form-label small text-muted mb-1">Full Name</label>
                 <input
                   className="form-control form-control-sm"
@@ -429,21 +554,44 @@ export default function AttendancePage() {
             </div>
           </form>
 
-          {/* Toolbar: search + date + schedule tabs + inactive toggle — all directly above the table */}
+          <div className="d-flex justify-content-between align-items-center mb-2 px-1" style={{ flexWrap: 'wrap', gap: '8px' }}>
+            <span className="small text-muted" style={{ whiteSpace: 'normal', lineHeight: 1.6 }}>
+              <span className="me-2"><strong>All</strong></span>
+              Total: <strong className="text-body">{stats.total}</strong>
+              {' · '}In: <strong className="text-success">{stats.inCount}</strong>
+              {' · '}Out: <strong style={{ color: 'var(--accent-dark)' }}>{stats.outCount}</strong>
+              {' · '}Pending: <strong className="text-body">{stats.pending}</strong>
+              <span className="mx-2">|</span>
+              <span className="me-2"><strong>Members</strong></span>
+              Total: <strong className="text-body">{stats.members.total}</strong>
+              {' · '}In: <strong className="text-success">{stats.members.inCount}</strong>
+              {' · '}Out: <strong style={{ color: 'var(--accent-dark)' }}>{stats.members.outCount}</strong>
+              {' · '}Pending: <strong className="text-body">{stats.members.pending}</strong>
+              <span className="mx-2">|</span>
+              <span className="me-2"><strong>Non-members</strong></span>
+              Total: <strong className="text-body">{stats.nonMembers.total}</strong>
+              {' · '}In: <strong className="text-success">{stats.nonMembers.inCount}</strong>
+              {' · '}Out: <strong style={{ color: 'var(--accent-dark)' }}>{stats.nonMembers.outCount}</strong>
+              {' · '}Pending: <strong className="text-body">{stats.nonMembers.pending}</strong>
+            </span>
+          </div>
+
+          {/* Toolbar */}
           <div
-            className="card-modern px-3 py-2 mb-0 d-flex flex-wrap align-items-center gap-3"
-            style={{ borderBottomLeftRadius: 0, borderBottomRightRadius: 0, borderBottom: 'none' }}
+            className="card-modern px-3 py-2 mb-0 d-flex align-items-center flex-wrap"
+            style={{ borderBottomLeftRadius: 0, borderBottomRightRadius: 0, borderBottom: 'none', gap: '8px', width: '100%' }}
           >
             {/* Search */}
-            <div className="search-box flex-grow-1" style={{ minWidth: 200, maxWidth: 320 }}>
+            <div className="search-box flex-shrink-0" style={{ flex: '1 1 260px', minWidth: 220, maxWidth: 360, width: '100%' }}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <circle cx="11" cy="11" r="7" />
                 <path d="M21 21l-3.5-3.5" strokeLinecap="round" />
               </svg>
               <input
+                ref={searchInputRef}
                 type="text"
                 className="form-control form-control-sm"
-                placeholder="Search name or class…"
+                placeholder="Search nickname or full name…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -453,61 +601,120 @@ export default function AttendancePage() {
             <input
               id="attendanceDate"
               type="date"
-              className="form-control form-control-sm"
+              className="form-control form-control-sm flex-shrink-0"
               style={{ width: 'auto' }}
               value={selectedDate}
               onChange={(e) => setSelectedDate(e.target.value)}
             />
 
-            {/* Schedule tabs */}
-            <div className="segmented-tabs">
+            {/* Status filter dropdown */}
+            <select
+              className="form-select form-select-sm flex-shrink-0"
+              style={{ width: 'auto' }}
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+            >
+              <option value="ALL">Status: All</option>
+              <option value="NOT_YET">Not yet</option>
+              <option value="IN">In</option>
+              <option value="OUT">Out</option>
+            </select>
+
+            {/* Schedule dropdown */}
+            <select
+              className="form-select form-select-sm flex-shrink-0"
+              style={{ width: 'auto' }}
+              value={schedule}
+              onChange={(e) => setSchedule(e.target.value as typeof schedule)}
+            >
               {SCHEDULES.map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  className={schedule === s ? 'active' : ''}
-                  onClick={() => setSchedule(s)}
-                >
-                  {s}
-                </button>
+                <option key={s} value={s}>{s}</option>
               ))}
-            </div>
+            </select>
+
+            {/* Membership filter */}
+            <select
+              className="form-select form-select-sm flex-shrink-0"
+              style={{ width: 'auto' }}
+              value={memberFilter}
+              onChange={(e) => setMemberFilter(e.target.value as typeof memberFilter)}
+            >
+              <option value="ALL">Member: All</option>
+              <option value="yes">Yes</option>
+              <option value="no">No</option>
+            </select>
 
             {/* Inactive toggle */}
-            <div className="form-check mb-0 ms-auto">
+            <div className="form-check mb-0 flex-shrink-0">
               <input
                 className="form-check-input"
                 type="checkbox"
-                id="includeInactive"
-                checked={includeInactive}
-                onChange={(e) => setIncludeInactive(e.target.checked)}
+                id="activeOnly"
+                checked={activeOnly}
+                onChange={(e) => setActiveOnly(e.target.checked)}
               />
-              <label className="form-check-label small text-muted" htmlFor="includeInactive">
-                Show inactive
+              <label className="form-check-label small text-muted" htmlFor="activeOnly">
+                Active only
               </label>
             </div>
 
-            {/* Stats inline with toolbar */}
-            <span className="small text-muted d-none d-lg-inline" style={{ whiteSpace: 'nowrap' }}>
-              Total: <strong className="text-body">{stats.total}</strong>
-              {' · '}In: <strong className="text-success">{stats.inCount}</strong>
-              {' · '}Out: <strong style={{ color: 'var(--accent-dark)' }}>{stats.outCount}</strong>
-              {' · '}Pending: <strong className="text-body">{stats.pending}</strong>
-            </span>
           </div>
 
           {/* Table — flush against toolbar (shared border) */}
           <div className="table-modern" style={{ borderTopLeftRadius: 0, borderTopRightRadius: 0 }}>
-            <div className="table-responsive">
+            <div className="table-responsive-scroll">
               <table className="table">
                 <thead>
                   <tr>
                     <th>Nickname</th>
                     <th>Full Name</th>
                     <th>Class</th>
+                    <th>Member</th>
                     <th>Birth Date</th>
-                    <th>Status</th>
-                    <th className="text-end">Actions</th>
+                    <th style={{ minWidth: 140, width: 140 }}>Status</th>
+                    <th className="text-end" style={{ width: 110, minWidth: 110 }}>
+                      <div className="dropdown d-inline-block position-relative" ref={actionsMenuRef}>
+                        <button
+                          type="button"
+                          className="btn btn-link p-0 text-muted small fw-semibold"
+                          style={{ cursor: 'pointer', userSelect: 'none' }}
+                          onClick={() => setActionsMenuOpen((open) => !open)}
+                          aria-expanded={actionsMenuOpen}
+                        >
+                          Actions
+                        </button>
+                        {actionsMenuOpen && (
+                          <ul className="dropdown-menu dropdown-menu-end shadow-sm show" style={{ display: 'block', position: 'absolute', right: 0, top: 'calc(100% + 4px)' }}>
+                            <li>
+                              <button
+                                type="button"
+                                className="dropdown-item small"
+                                onClick={() => handleBulkAction('OUT')}
+                              >
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="me-2">
+                                  <path d="M9 12l2 2 4-4" strokeLinecap="round" strokeLinejoin="round" />
+                                  <circle cx="12" cy="12" r="9" />
+                                </svg>
+                                Bulk Check Out
+                              </button>
+                            </li>
+                            <li>
+                              <button
+                                type="button"
+                                className="dropdown-item small"
+                                onClick={() => handleBulkAction('CANCEL')}
+                              >
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="me-2">
+                                  <path d="M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0" strokeLinecap="round" />
+                                  <path d="M9 9l6 6M15 9l-6 6" strokeLinecap="round" />
+                                </svg>
+                                Bulk Reset
+                              </button>
+                            </li>
+                          </ul>
+                        )}
+                      </div>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -545,21 +752,22 @@ export default function AttendancePage() {
                         </td>
                         <td>{renderEditableText(s, 'full_name', s.full_name)}</td>
                         <td>{renderEditableClass(s)}</td>
+                        <td>{renderEditableMemberType(s)}</td>
                         <td>{renderEditableBirthdate(s)}</td>
                         <td>
                           {s.status === 'IN' && <span className="status-pill status-in">In</span>}
                           {s.status === 'OUT' && <span className="status-pill status-out">Out</span>}
                           {s.status === 'NOT_YET' && <span className="status-pill status-pending">Not yet</span>}
                         </td>
-                        <td>
-                          <div className="d-flex justify-content-end gap-2">
+                        <td className="text-end" style={{ width: 110, minWidth: 110 }}>
+                          <div className="d-flex justify-content-end gap-0 align-items-center" style={{ whiteSpace: 'nowrap' }}>
                             {s.status === 'NOT_YET' && (
                               <button
                                 className="btn btn-sm btn-primary"
                                 disabled={pendingId === s.student_id}
                                 onClick={() => handleAction(s, 'IN')}
                               >
-                                Check In
+                                IN
                               </button>
                             )}
                             {s.status === 'IN' && (
@@ -569,26 +777,30 @@ export default function AttendancePage() {
                                   disabled={pendingId === s.student_id}
                                   onClick={() => handleAction(s, 'OUT')}
                                 >
-                                  Check Out
+                                  OUT
                                 </button>
                                 <button
-                                  className="btn btn-sm btn-link text-muted"
+                                  className="btn btn-sm btn-link text-muted p-1"
                                   disabled={pendingId === s.student_id}
                                   onClick={() => handleAction(s, 'CANCEL')}
-                                  title="Undo check-in"
+                                  title="Reset attendance"
+                                  aria-label="Reset attendance"
+                                  style={{ lineHeight: 1 }}
                                 >
-                                  Undo
+                                  ↺
                                 </button>
                               </>
                             )}
                             {s.status === 'OUT' && (
                               <button
-                                className="btn btn-sm btn-link text-muted"
+                                className="btn btn-sm btn-link text-muted p-1"
                                 disabled={pendingId === s.student_id}
                                 onClick={() => handleAction(s, 'CANCEL')}
                                 title="Reset attendance"
+                                aria-label="Reset attendance"
+                                style={{ lineHeight: 1 }}
                               >
-                                Reset
+                                ↺
                               </button>
                             )}
                           </div>

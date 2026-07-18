@@ -45,6 +45,7 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-body), -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  overflow-x: hidden;
 }
 
 h1, h2, h3, h4, h5, h6 {
@@ -183,6 +184,18 @@ a {
   border-bottom: 1px solid var(--border);
   padding: 0.85rem 1rem;
   white-space: nowrap;
+}
+
+.table-responsive-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.table-responsive-scroll table {
+  width: 100%;
+  min-width: 720px;
+  margin-bottom: 0;
 }
 
 .table-modern tbody td {
@@ -364,11 +377,92 @@ a {
   100% { background-position: 0 50%; }
 }
 
+@media (max-width: 768px) {
+  .page-header {
+    margin-bottom: 1.25rem;
+  }
+
+  .stat-card {
+    padding: 1rem;
+  }
+
+  .stat-card .stat-value {
+    font-size: 1.35rem;
+  }
+
+  .quick-link-card {
+    padding: 1.1rem;
+  }
+
+  .table-responsive-scroll table {
+    min-width: 640px;
+  }
+
+  .table-modern tbody td,
+  .table-modern thead th {
+    padding: 0.7rem 0.8rem;
+    font-size: 0.92rem;
+  }
+
+  .editable-cell {
+    display: inline-block;
+    max-width: 100%;
+  }
+
+  .toast-stack {
+    left: 0.75rem;
+    right: 0.75rem;
+    top: 0.75rem;
+  }
+
+  .toast-pill {
+    max-width: none;
+    min-width: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .toast-pill,
   .skeleton-row,
   .quick-link-card {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* ==========================================================================
+   Print styles (Attendance Report page)
+   ========================================================================== */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+
+  .navbar,
+  .navbar * {
+    display: none !important;
+  }
+
+  .page-shell {
+    padding: 0 !important;
+  }
+
+  .print-header {
+    display: block !important;
+  }
+
+  .card-modern {
+    box-shadow: none !important;
+    border: 1px solid #ddd !important;
+  }
+
+  .table-modern {
+    box-shadow: none !important;
+    border: 1px solid #ddd !important;
+    border-radius: 0 !important;
+  }
+
+  tr {
+    page-break-inside: avoid;
   }
 }

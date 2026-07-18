@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState, useCallback } from 'react';
-import Navbar from '@/components/Navbar';
+
 import { useToast } from '@/components/ToastProvider';
 
 type EventRow = {
@@ -331,7 +331,6 @@ export default function EventsPage() {
   // ---------------------------------------------------------------------
   return (
     <>
-      <Navbar />
       <div className="page-shell">
         <div className="container py-4">
           <div className="page-header d-flex flex-wrap justify-content-between align-items-end gap-3">

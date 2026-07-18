@@ -1,48 +1,40 @@
 'use client';
 
-import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { useSidebar } from './SidebarContext';
 
-const NAV_LINKS = [
-  { href: '/dashboard', label: 'Dashboard' },
-  { href: '/attendance', label: 'Attendance' },
-  { href: '/students', label: 'Students' },
-  { href: '/classes', label: 'Classes' },
-];
+const PAGE_NAMES: Record<string, string> = {
+  '/attendance': 'ATTENDANCE',
+  '/attendance-report': 'ATTENDANCE REPORT',
+  '/classes': 'CLASSES',
+  '/dashboard': 'DASHBOARD',
+  '/events': 'EVENTS',
+  '/students': 'STUDENTS',
+};
+
+function getPageName(pathname: string | null) {
+  const normalizedPath = pathname?.split('?')[0] || '';
+
+  if (!normalizedPath || normalizedPath === '/') return '';
+
+  if (PAGE_NAMES[normalizedPath]) return PAGE_NAMES[normalizedPath];
+  if (normalizedPath.startsWith('/events/')) {
+    return normalizedPath.includes('/attendance') ? 'ATTENDANCE' : 'EVENTS';
+  }
+  if (normalizedPath.startsWith('/students/')) return 'STUDENTS';
+  if (normalizedPath.startsWith('/attendance/')) return 'ATTENDANCE';
+
+  return '';
+}
 
 export default function Navbar() {
   const router = useRouter();
   const pathname = usePathname();
-  const [role, setRole] = useState<string | null>(null);
+  const { setIsOpen } = useSidebar();
   const [loggingOut, setLoggingOut] = useState(false);
-
-  useEffect(() => {
-    // Bootstrap's JS bundle (for the mobile collapse toggle) is only ever
-    // needed client-side, so it's loaded lazily here instead of in layout.tsx.
-    import('bootstrap/dist/js/bootstrap.bundle.min.js');
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    const fetchUser = async () => {
-      try {
-        const res = await fetch('/api/me');
-        const data = await res.json();
-        if (!cancelled && data.user) {
-          setRole(data.user.role);
-        }
-      } catch {
-        // silently ignore - navbar just won't show the role badge / Events link
-      }
-    };
-
-    fetchUser();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const [currentDateTime, setCurrentDateTime] = useState('');
+  const [isMobile, setIsMobile] = useState(false);
 
   const handleLogout = async () => {
     setLoggingOut(true);
@@ -54,95 +46,103 @@ export default function Navbar() {
     }
   };
 
-  const isActive = (href: string) =>
-    pathname === href || (href !== '/dashboard' && pathname?.startsWith(href));
+  useEffect(() => {
+    const updateDateTime = () => {
+      const now = new Date();
+      const date = now.toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+      });
+      const time = now.toLocaleTimeString('en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      setCurrentDateTime(`${date} • ${time}`);
+    };
+
+    const updateViewport = () => setIsMobile(window.innerWidth < 992);
+
+    updateDateTime();
+    updateViewport();
+    const interval = window.setInterval(updateDateTime, 1000);
+    window.addEventListener('resize', updateViewport);
+
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('resize', updateViewport);
+    };
+  }, []);
+
+  const toggleSidebar = () => setIsOpen((value) => !value);
 
   return (
-    <nav className="navbar navbar-expand-lg sticky-top" style={{ background: 'var(--brand-dark)' }}>
-      <div className="container">
-        <Link href="/dashboard" className="navbar-brand d-flex align-items-center gap-2 text-white fw-bold">
-          <span
-            className="d-inline-flex align-items-center justify-content-center rounded-circle"
-            style={{ width: 32, height: 32, background: 'var(--accent)', color: '#1e1b2e' }}
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-              <path d="M9 12l2 2 4-4" strokeLinecap="round" strokeLinejoin="round" />
-              <circle cx="12" cy="12" r="9" />
-            </svg>
+    <nav
+      className="navbar sticky-top"
+      style={{
+        background: 'var(--brand-dark)',
+        paddingLeft: '20px',
+        paddingRight: '20px',
+        minHeight: '70px',
+        width: '100%',
+        boxSizing: 'border-box',
+        zIndex: 1001,
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          width: '100%',
+          gap: '12px',
+          flexWrap: 'wrap',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', color: 'white', fontSize: '1.1rem', fontWeight: '700', flexWrap: 'wrap' }}>
+          {isMobile && (
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              className="btn btn-sm"
+              style={{ background: 'rgba(255,255,255,0.16)', color: '#fff', padding: '0.35rem 0.6rem' }}
+              aria-label="Toggle navigation"
+            >
+              ☰
+            </button>
+          )}
+          <span>NEW LIFE KIDS</span>
+          <span style={{ color: 'rgba(255,255,255,0.8)', fontSize: '0.95rem', fontWeight: 600 }}>
+            {getPageName(pathname)}
           </span>
-          Attendance App
-        </Link>
+        </div>
 
-        <button
-          className="navbar-toggler border-0 text-white"
-          type="button"
-          data-bs-toggle="collapse"
-          data-bs-target="#mainNavbar"
-          aria-controls="mainNavbar"
-          aria-expanded="false"
-          aria-label="Toggle navigation"
+        <div
+          style={{
+            flex: 1,
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'center',
+            color: 'rgba(255,255,255,0.92)',
+            fontSize: '0.95rem',
+            fontWeight: 600,
+            letterSpacing: '0.02em',
+            minWidth: 0,
+            textAlign: 'center',
+          }}
         >
-          <span className="navbar-toggler-icon" />
-        </button>
+          {currentDateTime}
+        </div>
 
-        <div className="collapse navbar-collapse" id="mainNavbar">
-          <ul className="navbar-nav ms-auto align-items-lg-center gap-lg-1">
-            {NAV_LINKS.map((link) => (
-              <li className="nav-item" key={link.href}>
-                <Link
-                  href={link.href}
-                  className="nav-link px-3 rounded-pill"
-                  style={{
-                    color: isActive(link.href) ? '#1e1b2e' : 'rgba(255,255,255,0.85)',
-                    background: isActive(link.href) ? '#fff' : 'transparent',
-                    fontWeight: 600,
-                    transition: 'all 0.15s ease',
-                  }}
-                >
-                  {link.label}
-                </Link>
-              </li>
-            ))}
-
-            {role === 'admin' && (
-              <li className="nav-item">
-                <Link
-                  href="/events"
-                  className="nav-link px-3 rounded-pill"
-                  style={{
-                    color: isActive('/events') ? '#1e1b2e' : 'rgba(255,255,255,0.85)',
-                    background: isActive('/events') ? '#fff' : 'transparent',
-                    fontWeight: 600,
-                    transition: 'all 0.15s ease',
-                  }}
-                >
-                  Events
-                </Link>
-              </li>
-            )}
-
-            {role && (
-              <li className="nav-item ms-lg-2 mt-2 mt-lg-0">
-                <span
-                  className="badge rounded-pill text-uppercase"
-                  style={{ background: 'rgba(255,255,255,0.15)', color: '#fff', fontSize: '0.7rem', letterSpacing: '0.04em' }}
-                >
-                  {role}
-                </span>
-              </li>
-            )}
-
-            <li className="nav-item mt-2 mt-lg-0 ms-lg-3">
-              <button
-                onClick={handleLogout}
-                disabled={loggingOut}
-                className="btn btn-sm w-100"
-                style={{ background: 'rgba(255,255,255,0.12)', color: '#fff', fontWeight: 600 }}
-              >
-                {loggingOut ? 'Logging out…' : 'Logout'}
-              </button>
-            </li>
-          </ul>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <button
+            onClick={handleLogout}
+            disabled={loggingOut}
+            className="btn btn-sm"
+            style={{ background: 'rgba(255,255,255,0.12)', color: '#fff', fontWeight: 600 }}
+          >
+            {loggingOut ? 'Logging out…' : 'Logout'}
+          </button>
         </div>
       </div>
     </nav>

@@ -8,7 +8,7 @@ export async function GET() {
 
   const [rows]: any = await pool.query(`
     SELECT s.student_id, s.full_name, s.nickname, s.birthdate, s.address, s.active_nlk,
-           s.class_id, c.class_name
+           s.member_type, s.class_id, c.class_name
     FROM students s
     LEFT JOIN classes c ON c.class_id = s.class_id
     ORDER BY COALESCE(NULLIF(s.nickname, ''), s.full_name) ASC
@@ -21,19 +21,20 @@ export async function POST(req: Request) {
   const auth = await requireAuth();
   if (auth.error) return auth.error;
 
-  const { full_name, nickname, birthdate, address, active_nlk, class_id } = await req.json();
+  const { full_name, nickname, birthdate, address, active_nlk, class_id, member_type } = await req.json();
 
   const fullNameValue = full_name?.trim() || null;
 
   const [result]: any = await pool.query(
-    `INSERT INTO students (full_name, nickname, birthdate, address, active_nlk, class_id)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO students (full_name, nickname, birthdate, address, active_nlk, member_type, class_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
     [
       fullNameValue,
       nickname?.trim() || null,
       birthdate || null,
       address || null,
       active_nlk === undefined ? 1 : active_nlk,
+      member_type || 'yes',
       class_id || null,
     ]
   );
@@ -58,7 +59,7 @@ export async function PUT(req: Request) {
     );
   }
 
-  const allowedFields = ['full_name', 'nickname', 'birthdate', 'address', 'active_nlk', 'class_id'];
+  const allowedFields = ['full_name', 'nickname', 'birthdate', 'address', 'active_nlk', 'member_type', 'class_id'];
   const updates = Object.entries(rest).filter(
     ([key, value]) => allowedFields.includes(key) && value !== undefined
   );

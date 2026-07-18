@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import Navbar from '@/components/Navbar';
+
 
 type ClassItem = {
   class_id?: number;
@@ -88,7 +88,6 @@ export default function ClassesPage() {
 
   return (
     <>
-      <Navbar />
 
       <div className="container mt-4">
         <div className="d-flex justify-content-between align-items-center mb-3">

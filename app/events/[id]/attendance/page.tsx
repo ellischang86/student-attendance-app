@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
-import Navbar from '@/components/Navbar';
+
 import { useToast } from '@/components/ToastProvider';
 
 type EventStudent = {
@@ -29,7 +29,9 @@ function displayName(s: EventStudent) {
 }
 
 function getStudentStatus(s: EventStudent) {
-  return s.time_in ? 'IN' : 'NOT_YET';
+  if (s.time_in && s.time_out) return 'OUT';
+  if (s.time_in) return 'IN';
+  return 'NOT_YET';
 }
 
 export default function EventAttendancePage() {
@@ -159,7 +161,6 @@ export default function EventAttendancePage() {
 
   return (
     <>
-      <Navbar />
       <div className="page-shell">
         <div className="container py-4">
           <div className="page-header">

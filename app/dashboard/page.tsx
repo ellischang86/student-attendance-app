@@ -1,115 +1,137 @@
 'use client';
 
-import Navbar from '@/components/Navbar';
-import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
-type QuickLink = {
-  href: string;
-  title: string;
-  description: string;
-  icon: JSX.Element;
-  adminOnly?: boolean;
-};
-
-const ICONS = {
-  attendance: (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-      <rect x="3" y="4" width="18" height="17" rx="2" />
-      <path d="M3 9h18" strokeLinecap="round" />
-      <path d="M8 2v4M16 2v4" strokeLinecap="round" />
-      <path d="M8 14l2.5 2.5L16 11" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  ),
-  students: (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-      <circle cx="12" cy="8" r="3.5" />
-      <path d="M4.5 20c1.4-3.6 4.2-5.5 7.5-5.5s6.1 1.9 7.5 5.5" strokeLinecap="round" />
-    </svg>
-  ),
-  classes: (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-      <path d="M4 19.5V6a2 2 0 012-2h11.5v15.5H6a2 2 0 00-2 2z" />
-      <path d="M8 7h8M8 11h8" strokeLinecap="round" />
-    </svg>
-  ),
-  events: (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-      <rect x="3" y="5" width="18" height="16" rx="2" />
-      <path d="M3 10h18M8 3v4M16 3v4" strokeLinecap="round" />
-      <circle cx="9" cy="14.5" r="1.2" fill="currentColor" stroke="none" />
-      <circle cx="15" cy="14.5" r="1.2" fill="currentColor" stroke="none" />
-    </svg>
-  ),
+type Student = {
+  student_id: number;
+  full_name: string;
+  nickname: string;
+  birthdate: string;
+  address: string;
+  active_nlk: number;
+  class_id: number | null;
+  class_name: string | null;
 };
 
 export default function Dashboard() {
-  const [role, setRole] = useState<string | null>(null);
-  const [fullName, setFullName] = useState<string | null>(null);
+  const [birthdayStudents, setBirthdayStudents] = useState<Student[]>([]);
+  const [currentWeekBirthdays, setCurrentWeekBirthdays] = useState<Set<number>>(new Set());
 
+  // Get students with birthdays this month
   useEffect(() => {
-    fetch('/api/me')
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.user) {
-          setRole(data.user.role);
-          setFullName(data.user.full_name ?? null);
-        }
-      })
-      .catch(() => {});
+    const getStudentsWithBirthdays = async () => {
+      try {
+        const response = await fetch('/api/students');
+        const students: Student[] = await response.json();
+
+        const now = new Date();
+        const currentMonth = now.getMonth();
+        const currentYear = now.getFullYear();
+
+        // Filter students with birthdays in the current month
+        const birthdaysThisMonth = students.filter((student) => {
+          if (!student.birthdate) return false;
+          const birthDate = new Date(student.birthdate);
+          return birthDate.getMonth() === currentMonth;
+        });
+
+        // Sort by day of month (descending)
+        birthdaysThisMonth.sort((a, b) => {
+          const dayA = new Date(a.birthdate).getDate();
+          const dayB = new Date(b.birthdate).getDate();
+          return dayB - dayA;
+        });
+
+        // Determine current week (Monday to Sunday)
+        const today = new Date();
+        const day = today.getDay();
+        const diff = today.getDate() - day + (day === 0 ? -6 : 1); // Adjust when day is Sunday
+        const monday = new Date(today.setDate(diff));
+        const sunday = new Date(monday);
+        sunday.setDate(monday.getDate() + 6);
+
+        const currentWeekIds = new Set<number>();
+        birthdaysThisMonth.forEach((student) => {
+          const birthDate = new Date(student.birthdate);
+          const birthMonth = birthDate.getMonth();
+          const birthDay = birthDate.getDate();
+
+          // Create date for this year
+          const birthdayThisYear = new Date(currentYear, birthMonth, birthDay);
+
+          if (birthdayThisYear >= monday && birthdayThisYear <= sunday) {
+            currentWeekIds.add(student.student_id);
+          }
+        });
+
+        setBirthdayStudents(birthdaysThisMonth);
+        setCurrentWeekBirthdays(currentWeekIds);
+      } catch (error) {
+        console.error('Error fetching students:', error);
+      }
+    };
+
+    getStudentsWithBirthdays();
   }, []);
-
-  const links: QuickLink[] = [
-    {
-      href: '/attendance',
-      title: 'Attendance',
-      description: 'Check students in and out for today\u2019s schedule.',
-      icon: ICONS.attendance,
-    },
-    {
-      href: '/students',
-      title: 'Students',
-      description: 'View and manage student records.',
-      icon: ICONS.students,
-    },
-    {
-      href: '/classes',
-      title: 'Classes',
-      description: 'Manage the list of classes.',
-      icon: ICONS.classes,
-    },
-    {
-      href: '/events',
-      title: 'Events',
-      description: 'Create events, groups, and take event attendance.',
-      icon: ICONS.events,
-      adminOnly: true,
-    },
-  ];
-
-  const visibleLinks = links.filter((l) => !l.adminOnly || role === 'admin');
 
   return (
     <>
-      <Navbar />
-      <div className="page-shell">
-        <div className="container py-4">
-          <div className="page-header">
-            <h2>{fullName ? `Welcome back, ${fullName}` : 'Welcome back'}</h2>
-            <p>Here&rsquo;s what you can do today.</p>
-          </div>
+      <div className="page-shell" style={{ paddingTop: 0 }}>
+        <div className="container pt-0 pb-2">
+          {/* Birthday Table */}
+          {birthdayStudents.length > 0 && (
+            <div>
+              <h3 className="mb-1" style={{ fontSize: '1.3rem', marginTop: 0, paddingTop: 0 }}>🎂 Birthdays This Month</h3>
+              <div className="card">
+                <div className="table-responsive">
+                  <table className="table table-hover mb-0">
+                    <thead>
+                      <tr style={{ backgroundColor: 'var(--bg)' }}>
+                        <th style={{ borderBottom: '2px solid var(--border)', padding: '12px 16px' }}>Nickname</th>
+                        <th style={{ borderBottom: '2px solid var(--border)', padding: '12px 16px' }}>Full Name</th>
+                        <th style={{ borderBottom: '2px solid var(--border)', padding: '12px 16px' }}>Birthday (Age)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {birthdayStudents.map((student) => {
+                        const isCurrentWeek = currentWeekBirthdays.has(student.student_id);
+                        const birthDate = new Date(student.birthdate);
+                        const currentYear = new Date().getFullYear();
+                        const birthYear = birthDate.getFullYear();
+                        const age = currentYear - birthYear;
+                        const birthdayString = birthDate.toLocaleDateString('en-US', {
+                          month: 'short',
+                          day: 'numeric',
+                        });
 
-          <div className="row g-3">
-            {visibleLinks.map((link) => (
-              <div className="col-12 col-sm-6 col-lg-3" key={link.href}>
-                <Link href={link.href} className="quick-link-card">
-                  <div className="quick-link-icon">{link.icon}</div>
-                  <h5 className="mb-1">{link.title}</h5>
-                  <p className="mb-0 text-muted small">{link.description}</p>
-                </Link>
+                        return (
+                          <tr
+                            key={student.student_id}
+                            style={{
+                              backgroundColor: isCurrentWeek ? '#fff3cd' : 'transparent',
+                              borderBottom: '1px solid var(--border)',
+                              fontWeight: isCurrentWeek ? '600' : '400',
+                            }}
+                          >
+                            <td style={{ padding: '12px 16px', color: isCurrentWeek ? '#856404' : 'inherit' }}>
+                              {student.nickname || '—'}
+                            </td>
+                            <td style={{ padding: '12px 16px', color: isCurrentWeek ? '#856404' : 'inherit' }}>
+                              {student.full_name}
+                            </td>
+                            <td style={{ padding: '12px 16px', color: isCurrentWeek ? '#856404' : 'inherit' }}>
+                              {birthdayString} {isCurrentWeek && '🎉'}
+                              {age > 0 && <span> ({age} years)</span>}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-            ))}
-          </div>
+            </div>
+          )}
         </div>
       </div>
     </>

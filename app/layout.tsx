@@ -3,6 +3,7 @@ import './globals.css';
 import { ReactNode } from 'react';
 import { Plus_Jakarta_Sans, Inter } from 'next/font/google';
 import { ToastProvider } from '@/components/ToastProvider';
+import ClientLayout from './ClientLayout';
 
 const displayFont = Plus_Jakarta_Sans({
   subsets: ['latin'],
@@ -23,9 +24,15 @@ export const metadata = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${displayFont.variable} ${bodyFont.variable}`}>
+    <html
+      lang="en"
+      className={`${displayFont.variable} ${bodyFont.variable}`}
+      data-scroll-behavior="smooth"
+    >
       <body>
-        <ToastProvider>{children}</ToastProvider>
+        <ToastProvider>
+          <ClientLayout>{children}</ClientLayout>
+        </ToastProvider>
       </body>
     </html>
   );
